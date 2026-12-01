@@ -1,0 +1,21 @@
+[
+  {
+    "guid": "fadaa534-4819-4e50-8f46-d97a11a6cffc",
+    "name": "Raidtech RPC",
+    "description": "Statut Discord (Rich Presence) côté serveur : bouton Discord, liaison depuis le profil et invitation à la première connexion.",
+    "overview": "Affiche ce que les utilisateurs regardent sur leur profil Discord, via le service raidtech-rpc.",
+    "owner": "raidoudou",
+    "category": "General",
+    "imageUrl": "",
+    "versions": [
+      {
+        "version": "1.0.0.0",
+        "changelog": "Première version : bouton Discord, panneau (pause, pause temporaire, aperçu, déliaison), section du profil, fenêtre de bienvenue.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/raidoudou/raidtech-rpc/main/plugin-repo/raidtech-rpc_1.0.0.0.zip",
+        "checksum": "229c795d36f8b419b2e7df5ccc68860e",
+        "timestamp": "2026-12-01T02:43:34Z"
+      }
+    ]
+  }
+]

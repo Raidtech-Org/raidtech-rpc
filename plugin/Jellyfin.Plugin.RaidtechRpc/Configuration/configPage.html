@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <title>Raidtech RPC</title>
+</head>
+<body>
+    <div id="RaidtechRpcConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <h2>Raidtech RPC — statut Discord</h2>
+                <p>Bouton Discord dans Jellyfin, liaison depuis le profil et invitation à la première connexion.
+                   Le statut lui-même est géré par le service <b>raidtech-rpc</b>.</p>
+                <form id="RaidtechRpcConfigForm">
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="Enabled" type="checkbox" is="emby-checkbox" />
+                            <span>Activer l'interface Raidtech RPC</span>
+                        </label>
+                    </div>
+                    <div class="inputContainer">
+                        <input id="RpcUrl" type="text" is="emby-input" label="URL interne du service raidtech-rpc" />
+                        <div class="fieldDescription">Vue depuis le serveur Jellyfin, par ex. http://192.168.1.25:8787</div>
+                    </div>
+                    <div class="inputContainer">
+                        <input id="RpcSecret" type="password" is="emby-input" label="Secret partagé (RPC_PLUGIN_SECRET)" autocomplete="off" />
+                        <div class="fieldDescription">Le même que la variable RPC_PLUGIN_SECRET du service (24 caractères minimum).</div>
+                    </div>
+                    <div class="inputContainer">
+                        <input id="LinkDiscordUrl" type="text" is="emby-input" label="Page pour lier Discord à son compte Jellyfin" />
+                        <div class="fieldDescription">Proposée aux utilisateurs qui n'ont pas encore lié Discord (plugin TwoFactorAuth). Laisser vide pour n'afficher qu'une explication.</div>
+                    </div>
+                    <div class="checkboxContainer">
+                        <label class="emby-checkbox-label">
+                            <input id="ShowButton" type="checkbox" is="emby-checkbox" />
+                            <span>Afficher le bouton Discord en bas à droite</span>
+                        </label>
+                    </div>
+                    <div class="checkboxContainer">
+                        <label class="emby-checkbox-label">
+                            <input id="PromptUsers" type="checkbox" is="emby-checkbox" />
+                            <span>Proposer la liaison aux utilisateurs non liés (fenêtre de bienvenue)</span>
+                        </label>
+                    </div>
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span>Enregistrer</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script type="text/javascript">
+            var RaidtechRpcConfig = {
+                pluginUniqueId: 'fadaa534-4819-4e50-8f46-d97a11a6cffc'
+            };
+
+            document.querySelector('#RaidtechRpcConfigPage').addEventListener('pageshow', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(RaidtechRpcConfig.pluginUniqueId).then(function (config) {
+                    document.querySelector('#Enabled').checked = config.Enabled;
+                    document.querySelector('#RpcUrl').value = config.RpcUrl || '';
+                    document.querySelector('#RpcSecret').value = config.RpcSecret || '';
+                    document.querySelector('#LinkDiscordUrl').value = config.LinkDiscordUrl || '';
+                    document.querySelector('#ShowButton').checked = config.ShowButton;
+                    document.querySelector('#PromptUsers').checked = config.PromptUsers;
+                    Dashboard.hideLoadingMsg();
+                });
+            });
+
+            document.querySelector('#RaidtechRpcConfigForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(RaidtechRpcConfig.pluginUniqueId).then(function (config) {
+                    config.Enabled = document.querySelector('#Enabled').checked;
+                    config.RpcUrl = document.querySelector('#RpcUrl').value.trim();
+                    config.RpcSecret = document.querySelector('#RpcSecret').value.trim();
+                    config.LinkDiscordUrl = document.querySelector('#LinkDiscordUrl').value.trim();
+                    config.ShowButton = document.querySelector('#ShowButton').checked;
+                    config.PromptUsers = document.querySelector('#PromptUsers').checked;
+                    ApiClient.updatePluginConfiguration(RaidtechRpcConfig.pluginUniqueId, config).then(function (result) {
+                        Dashboard.processPluginConfigurationUpdateResult(result);
+                    });
+                });
+                return false;
+            });
+        </script>
+    </div>
+</body>
+</html>

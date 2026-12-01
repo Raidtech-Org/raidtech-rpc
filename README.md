@@ -218,6 +218,37 @@ docker buildx build --build-context sdk=sdk/linux -t raidtech-rpc .
 
 ---
 
+## 🧩 Jellyfin plugin (optional)
+
+The **Raidtech RPC** plugin brings the feature into Jellyfin itself:
+
+- 🟣 a floating **Discord button** (bottom right) with a status dot, opening a panel with
+  the card preview, *Pause / Resume*, *Hide for 1 h*, *Until tomorrow* and *Unlink*;
+- 👤 a **Discord Status** entry at the top of the user's preferences page;
+- 👋 a **welcome prompt** for users who haven't linked yet (*Link now*, *Later*,
+  *Don't ask again*, remembered server-side across devices).
+
+The script is added to Jellyfin's `index.html` **in memory** as it's served, so no file is modified
+and it survives Jellyfin updates. The widget only talks to the plugin's own endpoints
+(`/RaidtechRpc/*`, authenticated by the user's Jellyfin session); the plugin relays to the service
+with a shared secret, so **Jellyfin tokens never leave Jellyfin**. Links started from Jellyfin
+carry a one-time ticket bound to that Jellyfin user: a Discord account belonging to someone else is
+rejected.
+
+**Install:** *Dashboard → Plugins → Repositories → +*
+
+```
+https://raw.githubusercontent.com/raidoudou/raidtech-rpc/main/plugin-repo/manifest.json
+```
+
+Then install **Raidtech RPC** from the catalog, restart Jellyfin, and fill in its settings
+(service URL as seen from the Jellyfin server + the `RPC_PLUGIN_SECRET`).
+
+Build a new release: `./plugin/build.ps1 -Version 1.0.1.0 -Changelog "…"` (uses the .NET SDK
+Docker image), then commit `plugin-repo/`.
+
+---
+
 ## ⚙️ Configuration
 
 | Variable | Default | Purpose |
@@ -226,6 +257,7 @@ docker buildx build --build-context sdk=sdk/linux -t raidtech-rpc .
 | `DISCORD_CLIENT_SECRET` | — | Existing client secret (don't reset it if other services share the app) |
 | `RPC_PUBLIC_URL` | `https://rpc.raidtech.xyz` | Public URL; the redirect URI is `<url>/oauth/callback` |
 | `RPC_ADMIN_KEY` | — | Admin page key + cookie signing key (≥ 16 chars) |
+| `RPC_PLUGIN_SECRET` | — | Shared secret with the Jellyfin plugin (≥ 24 chars); empty disables the plugin API |
 | `RPC_OAUTH_PROMPT` | `none` | `none` = skip the consent screen when already granted |
 | `JELLYFIN_URL` | — | Internal Jellyfin URL (API) |
 | `JELLYFIN_API_KEY` | — | Jellyfin API key |
@@ -244,6 +276,7 @@ docker buildx build --build-context sdk=sdk/linux -t raidtech-rpc .
 |---|---|---|
 | `/` | everyone | Enable the status, then pause / unlink |
 | `/link` → `/oauth/callback` | everyone | Discord OAuth flow |
+| `/api/plugin/*` | Jellyfin plugin | Status, pause, snooze, unlink, link ticket, prompt dismissal (shared secret) |
 | `/admin?k=…` | admin | Linked accounts, SDK status, now playing, refresh / unlink |
 | `/icon/jellyfin.png` · `/icon/pause.png` | Discord | Small badges shown on the presence |
 | `/healthz` | Docker | Health probe |

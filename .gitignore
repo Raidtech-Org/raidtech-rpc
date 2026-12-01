@@ -6,3 +6,9 @@ sdk/
 dist/
 *.zip
 *.tar.gz
+
+# Plugin Jellyfin : sorties de compilation (seules les archives publiées sont suivies)
+plugin/out/
+plugin/**/bin/
+plugin/**/obj/
+!plugin-repo/*.zip

@@ -44,6 +44,7 @@
 #include <optional>
 #include <random>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -148,6 +149,7 @@ struct Config {
     std::string jellyfinUrl, jellyfinKey, jellyfinPublicUrl;
     std::string authentikUrl, authentikToken, authentikSource;
     std::string twofactorDir, oidcProviderId;
+    std::string pluginSecret; // secret partagé avec le plugin Jellyfin (vide = API plugin désactivée)
     int pollSeconds = 5;
     int port = 8787;
 };
@@ -542,7 +544,14 @@ static std::string jellyfinLogo()
 struct Account {
     std::string id, username, access, refresh, jellyfinUserId, authentikUid;
     int64_t expiresAt = 0;
-    bool presence = true; // l'utilisateur peut couper le partage sans délier
+    bool presence = true;     // l'utilisateur peut couper le partage sans délier
+    int64_t snoozeUntil = 0;  // pause temporaire (epoch s), 0 = aucune
+};
+
+// Ce qui est actuellement affiché sur Discord (aperçu pour le widget Jellyfin).
+struct Shown {
+    std::string type, details, state, poster;
+    bool paused = false;
 };
 
 struct Session {
@@ -553,8 +562,17 @@ struct Session {
     std::string shownSig;   // ce qui est affiché actuellement ("" = rien)
     int64_t shownStartMs = 0;
     std::string nowLabel;   // pour la page d'admin
+    Shown shown;
     bool refreshing = false;
 };
+
+// Préférences par utilisateur Jellyfin, indépendantes de la liaison (fenêtre de bienvenue).
+struct UserPrefs {
+    bool neverAsk = false;
+    int64_t askAfter = 0; // « Plus tard » : ne pas redemander avant cette date (epoch s)
+};
+static std::mutex prefsMu;
+static std::map<std::string, UserPrefs> userPrefs; // clé : UserId Jellyfin normalisé
 
 static std::map<std::string, std::unique_ptr<Session>> sessions;        // thread principal uniquement
 static std::vector<std::unique_ptr<discordpp::Client>> retiredClients;  // libérés à l'arrêt
@@ -567,7 +585,7 @@ static void saveAccounts()
         arr.push_back({{"id", s->acc.id}, {"username", s->acc.username}, {"access_token", s->acc.access},
                        {"refresh_token", s->acc.refresh}, {"expires_at", s->acc.expiresAt},
                        {"presence", s->acc.presence}, {"jellyfin_user_id", s->acc.jellyfinUserId},
-                       {"authentik_uid", s->acc.authentikUid}});
+                       {"authentik_uid", s->acc.authentikUid}, {"snooze_until", s->acc.snoozeUntil}});
     std::string path = cfg.dataDir + "/accounts.json", tmp = path + ".tmp";
     {
         std::ofstream o(tmp, std::ios::trunc);
@@ -575,6 +593,32 @@ static void saveAccounts()
     }
     chmod(tmp.c_str(), 0600);
     std::rename(tmp.c_str(), path.c_str());
+}
+
+static void savePrefs()
+{
+    json j = json::object();
+    {
+        std::lock_guard<std::mutex> l(prefsMu);
+        for (auto& [id, p] : userPrefs) j[id] = {{"never_ask", p.neverAsk}, {"ask_after", p.askAfter}};
+    }
+    std::string path = cfg.dataDir + "/prefs.json", tmp = path + ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::trunc);
+        o << j.dump(2);
+    }
+    std::rename(tmp.c_str(), path.c_str());
+}
+
+static void loadPrefs()
+{
+    std::ifstream i(cfg.dataDir + "/prefs.json");
+    if (!i) return;
+    json j = json::parse(i, nullptr, false);
+    if (!j.is_object()) return;
+    std::lock_guard<std::mutex> l(prefsMu);
+    for (auto& [id, v] : j.items())
+        if (v.is_object()) userPrefs[id] = {v.value("never_ask", false), v.value("ask_after", (int64_t)0)};
 }
 
 static std::vector<Account> loadAccounts()
@@ -594,6 +638,7 @@ static std::vector<Account> loadAccounts()
         a.presence = j.value("presence", true);
         a.jellyfinUserId = j.value("jellyfin_user_id", "");
         a.authentikUid = j.value("authentik_uid", "");
+        a.snoozeUntil = j.value("snooze_until", (int64_t)0);
         if (!a.id.empty() && !a.access.empty()) out.push_back(a);
     }
     return out;
@@ -650,6 +695,7 @@ static void clearPresence(Session& s, const std::string& why)
     s.shownSig.clear();
     s.shownStartMs = 0;
     s.nowLabel.clear();
+    s.shown = Shown{};
     if (isReady(s)) s.client->ClearRichPresence();
     s.lastResult = "présence effacée (" + why + ")";
     logf(s.acc.id + ": présence effacée (" + why + ")");
@@ -708,6 +754,7 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
     a.SetTimestamps(ts);
 
     s.nowLabel = details + " — " + state + (np.paused ? " (pause)" : "");
+    s.shown = Shown{np.type == "Audio" ? "listening" : "watching", details, state, poster, np.paused};
     std::string id = s.acc.id, label = s.nowLabel;
     s.client->UpdateRichPresence(std::move(a), [id, label](discordpp::ClientResult r) {
         std::string m = r.Successful() ? "présence OK: " + label : "présence ERREUR: " + r.Error();
@@ -725,6 +772,7 @@ static void syncSession(Session& s)
 {
     if (!isReady(s)) return;
     if (!s.acc.presence) { clearPresence(s, "partage désactivé"); return; }
+    if (s.acc.snoozeUntil > nowSec()) { clearPresence(s, "pause temporaire"); return; }
     auto it = lastNowPlaying.find(s.acc.jellyfinUserId);
     if (it == lastNowPlaying.end()) { clearPresence(s, "arrêt"); return; }
     const NowPlaying& np = it->second;
@@ -962,7 +1010,12 @@ static void revocationCheck(int tick)
 // ================================================================ HTTP
 
 static std::mutex stateMu;
-static std::map<std::string, int64_t> oauthStates; // state -> expiration
+// state OAuth en cours. expectJf : utilisateur Jellyfin attendu quand la liaison part du plugin
+// (le compte Discord doit correspondre à CE compte Jellyfin) ; vide pour la page publique.
+struct OAuthState { int64_t exp = 0; std::string expectJf; bool popup = false; };
+static std::map<std::string, OAuthState> oauthStates;
+// Tickets de liaison émis pour le plugin Jellyfin : ticket -> {utilisateur Jellyfin, expiration}.
+static std::map<std::string, std::pair<std::string, int64_t>> linkTickets;
 
 static bool adminAuthed(const httplib::Request& req)
 {
@@ -1074,14 +1127,25 @@ static void setupHttp(httplib::Server& srv)
         html(res, "Statut Discord — Raidtech", body);
     });
 
-    srv.Get("/link", [](const httplib::Request& req, httplib::Response& res) {
-        std::string state = randomHex(16);
+    srv.Get("/link", [html](const httplib::Request& req, httplib::Response& res) {
+        std::string state = randomHex(16), ticket = req.get_param_value("ticket");
         {
             std::lock_guard<std::mutex> l(stateMu);
             int64_t now = nowSec();
-            for (auto it = oauthStates.begin(); it != oauthStates.end();) it = (it->second < now) ? oauthStates.erase(it) : std::next(it);
+            for (auto it = oauthStates.begin(); it != oauthStates.end();) it = (it->second.exp < now) ? oauthStates.erase(it) : std::next(it);
+            for (auto it = linkTickets.begin(); it != linkTickets.end();) it = (it->second.second < now) ? linkTickets.erase(it) : std::next(it);
             if (oauthStates.size() > 1000) { res.status = 429; return; }
-            oauthStates[state] = now + 600;
+            OAuthState st{now + 600, "", false};
+            if (!ticket.empty()) {
+                auto t = linkTickets.find(ticket);
+                if (t == linkTickets.end()) {
+                    html(res, "Lien expiré", "<p>Ce lien a expiré. Relance la liaison depuis Jellyfin.</p>", 400);
+                    return;
+                }
+                st.expectJf = t->second.first;
+                st.popup = true;
+            }
+            oauthStates[state] = st;
         }
         std::string prompt = req.get_param_value("prompt") == "consent" ? "consent" : cfg.prompt;
         res.set_redirect("https://discord.com/oauth2/authorize?response_type=code&client_id=" + std::to_string(cfg.appId) +
@@ -1091,21 +1155,29 @@ static void setupHttp(httplib::Server& srv)
 
     srv.Get("/oauth/callback", [html](const httplib::Request& req, httplib::Response& res) {
         std::string state = req.get_param_value("state");
+        OAuthState st;
+        std::string retryTicket; // pour relancer avec consentement depuis la fenêtre du plugin
         {
             std::lock_guard<std::mutex> l(stateMu);
             auto it = oauthStates.find(state);
-            if (state.empty() || it == oauthStates.end() || it->second < nowSec()) {
+            if (state.empty() || it == oauthStates.end() || it->second.exp < nowSec()) {
                 html(res, "Lien expiré", "<p>Recommence depuis <a href='/'>la page d'accueil</a>.</p>", 400);
                 return;
             }
+            st = it->second;
             oauthStates.erase(it);
+            if (!st.expectJf.empty()) {
+                retryTicket = randomHex(16);
+                linkTickets[retryTicket] = {st.expectJf, nowSec() + 600};
+            }
         }
+        const std::string retry = "/link?prompt=consent" + (retryTicket.empty() ? std::string() : "&ticket=" + retryTicket);
         if (req.has_param("error")) {
             std::string err = req.get_param_value("error");
             logf("OAuth refusé: " + err);
             html(res, "Autorisation nécessaire",
                  "<p>Discord demande ton accord avant d'activer le statut.</p>"
-                 "<p><a class=btn href='/link?prompt=consent'>Continuer vers Discord</a></p>"
+                 "<p><a class=btn href='" + retry + "'>Continuer vers Discord</a></p>"
                  "<p class=m>Code : <code>" + htmlEscape(err) + "</code></p>");
             return;
         }
@@ -1118,7 +1190,7 @@ static void setupHttp(httplib::Server& srv)
         }
         if (t.scope.find("sdk.social_layer_presence") == std::string::npos) {
             html(res, "Autorisation incomplète", "<p>L'autorisation de présence n'a pas été accordée.</p>"
-                 "<p><a class=btn href='/link?prompt=consent'>Réessayer</a></p>", 400);
+                 "<p><a class=btn href='" + retry + "'>Réessayer</a></p>", 400);
             return;
         }
         json me = discordMe(t.access);
@@ -1142,6 +1214,14 @@ static void setupHttp(httplib::Server& srv)
                 html(res, "Service indisponible", "<p>Vérification impossible pour le moment, réessaie dans quelques minutes.</p>", 503);
             return;
         }
+        if (!st.expectJf.empty() && r.jellyfinUserId != st.expectJf) {
+            logf("liaison refusée pour " + acc.id + ": compte Discord lié à un autre utilisateur Jellyfin");
+            html(res, "Mauvais compte Discord",
+                 "<p>Ce compte Discord (<b>" + htmlEscape(acc.username) + "</b>) est lié à un <b>autre</b> compte "
+                 "Raidtech Media Server que celui avec lequel tu es connecté.</p>"
+                 "<p>Connecte-toi à Discord avec le bon compte, puis relance la liaison depuis Jellyfin.</p>", 403);
+            return;
+        }
         acc.authentikUid = r.uid;
         acc.jellyfinUserId = r.jellyfinUserId;
         acc.access = t.access;
@@ -1155,6 +1235,14 @@ static void setupHttp(httplib::Server& srv)
         });
         logf("compte lié: " + acc.username + " (" + acc.id + ") → Jellyfin " + acc.jellyfinUserId);
         res.set_header("Set-Cookie", sessionCookie(acc.id));
+        if (st.popup) { // liaison lancée depuis Jellyfin : on prévient la page Jellyfin et on ferme la fenêtre
+            html(res, "Statut Discord activé ✅",
+                 "<p>C'est fait, <b>" + htmlEscape(acc.username) + "</b> ! Ce que tu regardes s'affichera sur ton profil Discord.</p>"
+                 "<p class=m>Tu peux fermer cette fenêtre.</p>"
+                 "<script>try{window.opener&&window.opener.postMessage('raidtech-rpc:linked'," +
+                   json(cfg.jellyfinPublicUrl).dump() + ")}catch(e){}setTimeout(function(){window.close()},1500)</script>");
+            return;
+        }
         res.set_redirect("/");
     });
 
@@ -1176,6 +1264,149 @@ static void setupHttp(httplib::Server& srv)
         if (!me.empty()) onMain([me] { removeSession(me, "à la demande de l'utilisateur"); });
         res.set_header("Set-Cookie", "rpc=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
         res.set_redirect("/", 303);
+    });
+
+    // ---- API interne du plugin Jellyfin (secret partagé ; l'utilisateur est identifié par Jellyfin)
+    // Le plugin authentifie l'utilisateur côté Jellyfin et transmet son UserId : le jeton Jellyfin
+    // de l'utilisateur ne quitte jamais Jellyfin.
+    auto pluginUser = [](const httplib::Request& req, httplib::Response& res) -> std::string {
+        std::string s = req.get_header_value("X-Raidtech-Secret");
+        if (cfg.pluginSecret.empty() || s.size() != cfg.pluginSecret.size() ||
+            CRYPTO_memcmp(s.data(), cfg.pluginSecret.data(), s.size()) != 0) {
+            res.status = 401;
+            return "";
+        }
+        std::string u = normGuid(req.get_param_value("user"));
+        if (u.size() != 32 || !std::all_of(u.begin(), u.end(), [](unsigned char c) { return std::isxdigit(c); })) {
+            res.status = 400;
+            return "";
+        }
+        return u;
+    };
+    auto jsonOut = [](httplib::Response& res, const json& j) {
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(j.dump(), "application/json");
+    };
+    // Utilisateurs Jellyfin ayant un lien Discord dans le plugin TwoFactorAuth (cache 30 s).
+    auto eligible = [](const std::string& jf) {
+        static std::mutex mu;
+        static std::set<std::string> cache;
+        static int64_t at = 0;
+        std::lock_guard<std::mutex> l(mu);
+        if (nowSec() - at > 30) {
+            LinkIndex idx = scanLinks();
+            if (idx.ok) {
+                cache.clear();
+                for (auto& [sub, user] : idx.subjectToJellyfin) cache.insert(user);
+                at = nowSec();
+            }
+        }
+        return cache.count(jf) > 0;
+    };
+    // Exécute f sur la session liée à cet utilisateur Jellyfin (thread principal).
+    auto withSession = [](const std::string& jf, std::function<void(Session&)> f) {
+        return onMain([jf, f] {
+            for (auto& [id, s] : sessions)
+                if (s->acc.jellyfinUserId == jf) { f(*s); return true; }
+            return false;
+        });
+    };
+
+    srv.Get("/api/plugin/status", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        bool elig = eligible(jf);
+        json j = onMain([jf] {
+            json j = {{"linked", false}};
+            for (auto& [id, s] : sessions) {
+                if (s->acc.jellyfinUserId != jf) continue;
+                const Account& a = s->acc;
+                std::string sharing = !a.presence ? "paused" : (a.snoozeUntil > nowSec() ? "snoozed" : "on");
+                j = {{"linked", true}, {"discordName", a.username}, {"sharing", sharing},
+                     {"snoozeUntil", a.snoozeUntil > nowSec() ? a.snoozeUntil : 0}, {"connection", s->status},
+                     {"now", nullptr}};
+                if (!s->shownSig.empty())
+                    j["now"] = {{"type", s->shown.type}, {"details", s->shown.details}, {"state", s->shown.state},
+                                {"poster", s->shown.poster}, {"paused", s->shown.paused}};
+                break;
+            }
+            return j;
+        });
+        j["eligible"] = elig;
+        {
+            std::lock_guard<std::mutex> l(prefsMu);
+            auto p = userPrefs.find(jf);
+            bool ask = p == userPrefs.end() || (!p->second.neverAsk && p->second.askAfter < nowSec());
+            j["prompt"] = !j["linked"].get<bool>() && ask;
+        }
+        jsonOut(res, j);
+    });
+
+    srv.Post("/api/plugin/toggle", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        bool ok = withSession(jf, [](Session& s) {
+            bool resume = !s.acc.presence || s.acc.snoozeUntil > nowSec();
+            s.acc.presence = resume;
+            s.acc.snoozeUntil = 0;
+            saveAccounts();
+            logf(s.acc.id + ": partage " + (resume ? "réactivé" : "mis en pause") + " (Jellyfin)");
+            syncSession(s);
+        });
+        if (!ok) res.status = 404;
+        else jsonOut(res, {{"ok", true}});
+    });
+
+    srv.Post("/api/plugin/snooze", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        int64_t minutes = std::clamp<int64_t>(std::atoll(req.get_param_value("minutes").c_str()), 0, 7 * 24 * 60);
+        bool ok = withSession(jf, [minutes](Session& s) {
+            s.acc.presence = true;
+            s.acc.snoozeUntil = minutes > 0 ? nowSec() + minutes * 60 : 0;
+            saveAccounts();
+            logf(s.acc.id + ": pause temporaire " + (minutes > 0 ? std::to_string(minutes) + " min" : "annulée"));
+            syncSession(s);
+        });
+        if (!ok) res.status = 404;
+        else jsonOut(res, {{"ok", true}});
+    });
+
+    srv.Post("/api/plugin/unlink", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        bool ok = onMain([jf] {
+            for (auto& [id, s] : sessions)
+                if (s->acc.jellyfinUserId == jf) { removeSession(id, "depuis Jellyfin"); return true; }
+            return false;
+        });
+        if (!ok) res.status = 404;
+        else jsonOut(res, {{"ok", true}});
+    });
+
+    srv.Post("/api/plugin/link", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        std::string ticket = randomHex(16);
+        {
+            std::lock_guard<std::mutex> l(stateMu);
+            linkTickets[ticket] = {jf, nowSec() + 600};
+        }
+        jsonOut(res, {{"url", cfg.publicUrl + "/link?ticket=" + ticket}});
+    });
+
+    srv.Post("/api/plugin/dismiss", [=](const httplib::Request& req, httplib::Response& res) {
+        std::string jf = pluginUser(req, res);
+        if (jf.empty()) return;
+        bool never = req.get_param_value("mode") == "never";
+        {
+            std::lock_guard<std::mutex> l(prefsMu);
+            UserPrefs& p = userPrefs[jf];
+            if (never) p.neverAsk = true;
+            else p.askAfter = nowSec() + 7 * 24 * 3600; // « Plus tard » : on redemande dans une semaine
+        }
+        savePrefs();
+        jsonOut(res, {{"ok", true}});
     });
 
     // ---- administration (clé)
@@ -1234,6 +1465,11 @@ int main()
     cfg.oidcProviderId = env("JELLYFIN_OIDC_PROVIDER_ID", "connect-with-discord");
     cfg.pollSeconds = std::max(2, std::atoi(env("JELLYFIN_POLL_SECONDS", "5").c_str()));
     cfg.port = std::atoi(env("RPC_PORT", "8787").c_str());
+    cfg.pluginSecret = env("RPC_PLUGIN_SECRET");
+    if (!cfg.pluginSecret.empty() && cfg.pluginSecret.size() < 24) {
+        logf("RPC_PLUGIN_SECRET trop court (>= 24 caractères), API du plugin désactivée");
+        cfg.pluginSecret.clear();
+    }
 
     std::vector<std::string> missing;
     if (!cfg.appId) missing.push_back("DISCORD_APP_ID");
@@ -1259,6 +1495,7 @@ int main()
     if (idx.ok) logf("TwoFactorAuth : " + std::to_string(idx.subjectToJellyfin.size()) + " lien(s) " + cfg.oidcProviderId);
     else logf("ATTENTION TwoFactorAuth illisible : " + idx.error);
 
+    loadPrefs();
     for (Account a : loadAccounts()) {
         if (a.jellyfinUserId.empty() || a.authentikUid.empty()) { // compte de l'étape 1 : on le rattache
             Resolution r = resolveDiscord(a.id);
