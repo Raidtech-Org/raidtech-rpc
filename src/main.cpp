@@ -45,6 +45,7 @@
 #include <random>
 #include <regex>
 #include <set>
+#include <iomanip>
 #include <sstream>
 #include <thread>
 
@@ -150,7 +151,7 @@ struct Config {
     std::string authentikUrl, authentikToken, authentikSource;
     std::string twofactorDir, oidcProviderId;
     std::string pluginSecret; // secret partagé avec le plugin Jellyfin (vide = API plugin désactivée)
-    int pollSeconds = 5;
+    int pollSeconds = 1;
     int port = 8787;
 };
 static Config cfg;
@@ -336,13 +337,39 @@ struct NowPlaying {
     int64_t runtimeTicks = 0, positionTicks = 0;
     bool paused = false;
     std::string lastCheckIn;
+    int64_t checkInMs = 0; // instant où le lecteur a envoyé PositionTicks (epoch ms), 0 = inconnu
 };
+
+// "2026-12-01T10:15:23.1234567Z" -> epoch ms (UTC). 0 si illisible.
+static int64_t parseIsoMs(const std::string& s)
+{
+    std::tm tm{};
+    std::istringstream in(s.substr(0, 19));
+    in >> std::get_time(&tm, "%Y-%m-%dT%H:%M:%S");
+    if (in.fail()) return 0;
+    int64_t ms = static_cast<int64_t>(timegm(&tm)) * 1000;
+    if (s.size() > 20 && s[19] == '.') { // fraction de seconde : on garde les millisecondes
+        std::string frac;
+        for (size_t i = 20; i < s.size() && frac.size() < 3 && std::isdigit(static_cast<unsigned char>(s[i])); ++i) frac += s[i];
+        if (!frac.empty()) {
+            while (frac.size() < 3) frac += '0';
+            ms += std::stoi(frac);
+        }
+    }
+    return ms;
+}
 
 static std::optional<std::map<std::string, NowPlaying>> fetchNowPlaying(std::string& err)
 {
-    httplib::Client cli(cfg.jellyfinUrl);
-    cli.set_connection_timeout(5);
-    cli.set_read_timeout(10);
+    // Client réutilisé (connexion maintenue) : le sondage est fréquent. Utilisé par le seul
+    // thread de sondage.
+    static httplib::Client cli = [] {
+        httplib::Client c(cfg.jellyfinUrl);
+        c.set_connection_timeout(3);
+        c.set_read_timeout(5);
+        c.set_keep_alive(true);
+        return c;
+    }();
     auto r = cli.Get("/Sessions?activeWithinSeconds=900",
                      {{"Authorization", "MediaBrowser Token=\"" + cfg.jellyfinKey + "\""}});
     if (!r) { err = "Jellyfin injoignable: " + httplib::to_string(r.error()); return std::nullopt; }
@@ -378,6 +405,7 @@ static std::optional<std::map<std::string, NowPlaying>> fetchNowPlaying(std::str
             np.paused = s["PlayState"].value("IsPaused", false);
         }
         np.lastCheckIn = s.value("LastPlaybackCheckIn", s.value("LastActivityDate", ""));
+        np.checkInMs = parseIsoMs(s.value("LastPlaybackCheckIn", ""));
 
         auto cur = best.find(np.userId);
         bool better = cur == best.end() || (cur->second.paused && !np.paused) ||
@@ -777,19 +805,26 @@ static void syncSession(Session& s)
     auto it = lastNowPlaying.find(s.acc.jellyfinUserId);
     if (it == lastNowPlaying.end()) { clearPresence(s, "arrêt"); return; }
     const NowPlaying& np = it->second;
+    // Instant où le lecteur a envoyé sa position. Les lecteurs ne la rapportent que toutes les
+    // ~10 s : partir de « maintenant » mettrait la barre en retard d'autant. Même horloge que
+    // Jellyfin (même machine) ; on borne pour se protéger d'une valeur aberrante.
+    const int64_t now = nowMs();
+    const int64_t reportedAt =
+      (np.checkInMs > 0 && np.checkInMs <= now + 2000 && now - np.checkInMs < 6 * 3600 * 1000) ? std::min(np.checkInMs, now) : now;
+
     if (np.paused) {
         std::string sig = np.itemId + "|pause";
         if (sig == s.shownSig) return; // déjà affiché en pause : le compteur tourne côté Discord
         s.shownSig = sig;
-        s.shownStartMs = nowMs(); // début de la pause
+        s.shownStartMs = reportedAt; // la pause est rapportée au moment où elle a lieu
         showPresence(s, np, s.shownStartMs);
         return;
     }
 
-    int64_t startMs = nowMs() - np.positionTicks / 10000;
+    int64_t startMs = reportedAt - np.positionTicks / 10000;
     std::string sig = np.itemId + "|play";
-    // Nouveau contenu, ou saut dans la lecture (> 15 s d'écart) : on met à jour.
-    if (sig == s.shownSig && std::llabs(startMs - s.shownStartMs) < 15000) return;
+    // Nouveau contenu, ou saut dans la lecture (> 5 s d'écart) : on met à jour.
+    if (sig == s.shownSig && std::llabs(startMs - s.shownStartMs) < 5000) return;
     s.shownSig = sig;
     s.shownStartMs = startMs;
     showPresence(s, np, startMs);
@@ -1522,7 +1557,7 @@ int main()
     cfg.authentikSource = env("AUTHENTIK_DISCORD_SOURCE", "discord");
     cfg.twofactorDir = env("TWOFACTOR_USERS_DIR", "/twofactor");
     cfg.oidcProviderId = env("JELLYFIN_OIDC_PROVIDER_ID", "connect-with-discord");
-    cfg.pollSeconds = std::max(2, std::atoi(env("JELLYFIN_POLL_SECONDS", "5").c_str()));
+    cfg.pollSeconds = std::max(1, std::atoi(env("JELLYFIN_POLL_SECONDS", "1").c_str()));
     cfg.port = std::atoi(env("RPC_PORT", "8787").c_str());
     cfg.pluginSecret = env("RPC_PLUGIN_SECRET");
     if (!cfg.pluginSecret.empty() && cfg.pluginSecret.size() < 24) {

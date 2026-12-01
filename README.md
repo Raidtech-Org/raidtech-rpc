@@ -63,7 +63,7 @@ flowchart LR
     end
 
     subgraph Server["🖥️ raidtech-rpc (one process)"]
-        Poller["⏱️ Session poller<br/>every 5 s"]
+        Poller["⏱️ Session poller<br/>every second"]
         Mapper["🔗 Account mapper"]
         Clients["🎮 Discord SDK clients<br/>one per linked user"]
         Web["🌐 Link page<br/>OAuth callback"]
@@ -133,7 +133,7 @@ stateDiagram-v2
     Idle --> Playing: playback starts
     Playing --> Paused: pause
     Paused --> Playing: resume
-    Playing --> Playing: seek > 15 s / next episode
+    Playing --> Playing: seek > 5 s / next episode
     Playing --> Idle: stop
     Paused --> Idle: stop
 
@@ -148,8 +148,11 @@ stateDiagram-v2
 | 🎞️ Movie | *Watching* | Movie title | Year |
 | 🎵 Track | *Listening* | Track title | Artist(s) |
 
-Discord is only contacted when something actually changes, so the 5-second polling stays far below
-presence rate limits.
+Jellyfin is polled every second, so play, pause, start and stop are picked up almost immediately.
+Players only report their position every ~10 s, so the progress bar is anchored on the moment the
+player sent it (`LastPlaybackCheckIn`) rather than on the moment it was read: no lag on the bar.
+Discord is only contacted when something actually changes, which keeps updates far below presence
+rate limits.
 
 ---
 
@@ -365,7 +368,7 @@ The script builds with the official .NET 10 SDK image (no local SDK needed), zip
 | `JELLYFIN_URL` | — | Internal Jellyfin URL (API) |
 | `JELLYFIN_API_KEY` | — | Jellyfin API key |
 | `JELLYFIN_PUBLIC_URL` | `https://media.raidtech.xyz` | Public URL used for posters |
-| `JELLYFIN_POLL_SECONDS` | `5` | Session polling interval |
+| `JELLYFIN_POLL_SECONDS` | `1` | Session polling interval (one cheap LAN request, kept-alive connection) |
 | `JELLYFIN_OIDC_PROVIDER_ID` | `connect-with-discord` | Provider id in the plugin's `SsoLinks` |
 | `AUTHENTIK_URL` | `https://authentication.raidtech.xyz` | Authentik base URL |
 | `AUTHENTIK_TOKEN` | — | API-intent token of the service account |
