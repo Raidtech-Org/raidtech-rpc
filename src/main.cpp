@@ -20,7 +20,10 @@
 #include <openssl/hmac.h>
 #include <sys/stat.h>
 
-// stb_image_write (paquet Debian libstb-dev, en-tête seul) : encodage PNG des icônes lecture / pause
+// stb (paquet Debian libstb-dev, en-têtes seuls) : décodage du logo Jellyfin, encodage PNG des icônes
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#include <stb/stb_image.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 
@@ -404,8 +407,8 @@ static void appendToString(void* ctx, void* data, int size)
     static_cast<std::string*>(ctx)->append(static_cast<const char*>(data), size);
 }
 
-// Icône pause assortie au logo Jellyfin : disque sombre, deux barres arrondies en dégradé
-// violet (#AA5CC3) -> bleu (#00A4DC). Suréchantillonnage 4x pour l'anticrénelage.
+// Icône pause assortie au logo Jellyfin : deux barres arrondies en dégradé violet (#AA5CC3)
+// -> bleu (#00A4DC) sur fond transparent. Suréchantillonnage 4x pour l'anticrénelage.
 static std::string makePauseIcon()
 {
     const int S = 128, SS = 4;
@@ -414,30 +417,88 @@ static std::string makePauseIcon()
         double cx = std::clamp(x, x0 + r, x1 - r), cy = std::clamp(y, y0 + r, y1 - r);
         return x >= x0 && x <= x1 && y >= y0 && y <= y1 && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
     };
-    auto inside = [&](double x, double y) -> int { // 0 dehors, 1 disque, 2 barre
-        double cx = x - 64, cy = y - 64;
-        if (cx * cx + cy * cy > 63 * 63) return 0;
-        if (inRoundRect(x, y, 41, 36, 58, 92, 6) || inRoundRect(x, y, 70, 36, 87, 92, 6)) return 2;
-        return 1;
-    };
-    const double disk[3] = {16, 16, 20}, from[3] = {170, 92, 195}, to[3] = {0, 164, 220};
+    const double from[3] = {170, 92, 195}, to[3] = {0, 164, 220};
     for (int y = 0; y < S; ++y)
         for (int x = 0; x < S; ++x) {
-            int cnt[3] = {0, 0, 0};
+            int cover = 0;
             for (int sy = 0; sy < SS; ++sy)
-                for (int sx = 0; sx < SS; ++sx) cnt[inside(x + (sx + 0.5) / SS, y + (sy + 0.5) / SS)]++;
-            int cover = cnt[1] + cnt[2];
-            unsigned char* p = &img[(y * S + x) * 4];
+                for (int sx = 0; sx < SS; ++sx) {
+                    double px = x + (sx + 0.5) / SS, py = y + (sy + 0.5) / SS;
+                    if (inRoundRect(px, py, 41, 36, 58, 92, 6) || inRoundRect(px, py, 70, 36, 87, 92, 6)) ++cover;
+                }
             if (!cover) continue;
+            unsigned char* p = &img[(y * S + x) * 4];
             double t = std::clamp(((x - 41) + (y - 36)) / 102.0, 0.0, 1.0); // dégradé diagonal
-            for (int c = 0; c < 3; ++c) {
-                double bar = from[c] + (to[c] - from[c]) * t;
-                p[c] = static_cast<unsigned char>((disk[c] * cnt[1] + bar * cnt[2]) / cover);
-            }
+            for (int c = 0; c < 3; ++c) p[c] = static_cast<unsigned char>(from[c] + (to[c] - from[c]) * t);
             p[3] = static_cast<unsigned char>(255 * cover / (SS * SS));
         }
     std::string png;
     stbi_write_png_to_func(appendToString, &png, S, S, 4, img.data(), S * 4);
+    return png;
+}
+
+// Transforme le touchicon Jellyfin (logo sur fond sombre opaque) en badge transparent :
+// le fond (couleur du coin) devient transparent, bords adoucis, puis le logo est réduit et
+// centré dans une boîte de 64 px sur 128 px, comme les barres de l'icône pause.
+static std::string makeJellyfinBadge(const std::string& src)
+{
+    int w = 0, h = 0, n = 0;
+    unsigned char* px = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(src.data()), (int)src.size(), &w, &h, &n, 4);
+    if (!px) return "";
+    const double bg[3] = {(double)px[0], (double)px[1], (double)px[2]};
+    // Image RGBA prémultipliée, fond détouré.
+    std::vector<double> pm(static_cast<size_t>(w) * h * 4, 0.0);
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const unsigned char* p = &px[(y * w + x) * 4];
+            double d = 0;
+            for (int c = 0; c < 3; ++c) d = std::max(d, std::abs(p[c] - bg[c]));
+            double a = std::clamp((d - 12.0) / 70.0, 0.0, 1.0) * (p[3] / 255.0);
+            if (a <= 0) continue;
+            double* q = &pm[(static_cast<size_t>(y) * w + x) * 4];
+            for (int c = 0; c < 3; ++c) {
+                double fg = std::clamp(bg[c] + (p[c] - bg[c]) / std::max(a, 1e-3), 0.0, 255.0); // couleur sans le fond
+                q[c] = fg * a;
+            }
+            q[3] = a;
+            if (a > 0.1) { minX = std::min(minX, x); maxX = std::max(maxX, x); minY = std::min(minY, y); maxY = std::max(maxY, y); }
+        }
+    stbi_image_free(px);
+    if (maxX < 0) return "";
+
+    const int S = 128, BOX = 64, SS = 4;
+    double bw = maxX - minX + 1, bh = maxY - minY + 1, scale = BOX / std::max(bw, bh);
+    double ox = (S - bw * scale) / 2, oy = (S - bh * scale) / 2;
+    std::vector<unsigned char> out(S * S * 4, 0);
+    for (int y = 0; y < S; ++y)
+        for (int x = 0; x < S; ++x) {
+            double acc[4] = {0, 0, 0, 0};
+            for (int sy = 0; sy < SS; ++sy)
+                for (int sx = 0; sx < SS; ++sx) {
+                    // Chaque sous-échantillon couvre une zone de la source : moyenne de cette zone.
+                    double sx0 = minX + (x + (double)sx / SS - ox) / scale, sy0 = minY + (y + (double)sy / SS - oy) / scale;
+                    double step = 1.0 / (SS * scale);
+                    int x0 = (int)std::floor(sx0), x1 = (int)std::ceil(sx0 + step), y0 = (int)std::floor(sy0), y1 = (int)std::ceil(sy0 + step);
+                    double sum[4] = {0, 0, 0, 0};
+                    int cnt = 0;
+                    for (int yy = y0; yy < y1; ++yy)
+                        for (int xx = x0; xx < x1; ++xx) {
+                            ++cnt;
+                            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                            const double* q = &pm[(static_cast<size_t>(yy) * w + xx) * 4];
+                            for (int c = 0; c < 4; ++c) sum[c] += q[c];
+                        }
+                    if (cnt) for (int c = 0; c < 4; ++c) acc[c] += sum[c] / cnt;
+                }
+            for (double& v : acc) v /= SS * SS;
+            if (acc[3] <= 0.002) continue;
+            unsigned char* o = &out[(y * S + x) * 4];
+            for (int c = 0; c < 3; ++c) o[c] = static_cast<unsigned char>(std::clamp(acc[c] / acc[3], 0.0, 255.0));
+            o[3] = static_cast<unsigned char>(std::clamp(acc[3] * 255.0, 0.0, 255.0));
+        }
+    std::string png;
+    stbi_write_png_to_func(appendToString, &png, S, S, 4, out.data(), S * 4);
     return png;
 }
 
@@ -463,9 +524,10 @@ static std::string jellyfinLogo()
     static const std::regex re(R"re((touchicon(\.[0-9a-f]+)?\.png))re");
     if (r && r->status == 200 && std::regex_search(r->body, m, re)) {
         auto img = cli.Get("/web/" + m[1].str());
-        if (img && img->status == 200 && img->body.size() > 100) {
+        std::string badge = (img && img->status == 200) ? makeJellyfinBadge(img->body) : "";
+        if (!badge.empty()) {
             std::lock_guard<std::mutex> l(logoMu);
-            logoPng = img->body;
+            logoPng = badge;
             return logoPng;
         }
     }
@@ -631,7 +693,7 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
         largeText = clip(largeText, 100);
         if (largeText.size() >= 2) as.SetLargeText(largeText);
     }
-    as.SetSmallImage(cfg.publicUrl + (np.paused ? "/icon/pause.png?v=2" : "/icon/jellyfin.png?v=1"));
+    as.SetSmallImage(cfg.publicUrl + (np.paused ? "/icon/pause.png?v=3" : "/icon/jellyfin.png?v=2"));
     as.SetSmallText(np.paused ? "En pause" : "Raidtech Media Server");
     a.SetAssets(as);
 
