@@ -693,7 +693,10 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
         largeText = clip(largeText, 100);
         if (largeText.size() >= 2) as.SetLargeText(largeText);
     }
-    as.SetSmallImage(cfg.publicUrl + (np.paused ? "/icon/pause.png?v=3" : "/icon/jellyfin.png?v=2"));
+    // Le paramètre v sert à contourner les caches (Cloudflare, proxy média Discord) :
+    // l'incrémenter à chaque changement de dessin des icônes.
+    static const std::string iconVersion = "5";
+    as.SetSmallImage(cfg.publicUrl + (np.paused ? "/icon/pause.png?v=" : "/icon/jellyfin.png?v=") + iconVersion);
     as.SetSmallText(np.paused ? "En pause" : "Raidtech Media Server");
     a.SetAssets(as);
 
@@ -1029,11 +1032,11 @@ static void setupHttp(httplib::Server& srv)
     srv.Get("/icon/jellyfin.png", [](const httplib::Request&, httplib::Response& res) {
         std::string png = jellyfinLogo();
         if (png.empty()) { res.status = 404; return; } // Discord n'affiche alors pas de petite icône
-        res.set_header("Cache-Control", "public, max-age=86400");
+        res.set_header("Cache-Control", "public, max-age=3600");
         res.set_content(png, "image/png");
     });
     srv.Get("/icon/pause.png", [](const httplib::Request&, httplib::Response& res) {
-        res.set_header("Cache-Control", "public, max-age=604800");
+        res.set_header("Cache-Control", "public, max-age=3600");
         res.set_content(pauseIcon, "image/png");
     });
 
