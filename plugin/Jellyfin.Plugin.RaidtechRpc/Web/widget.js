@@ -61,10 +61,14 @@
         '.rrpc-modal .rrpc-hero h3{margin:0;font-size:18px}',
         '.rrpc-modal .rrpc-body p{margin:0 0 14px;line-height:1.45}',
         '.rrpc-link{background:none;border:0;color:#949ba4;cursor:pointer;font:inherit;font-size:13px;text-decoration:underline;padding:4px}',
-        '.rrpc-prefs{display:flex;align-items:center;gap:14px;padding:14px 16px;margin:0 0 16px;border-radius:12px;background:rgba(88,101,242,.16);',
-        'border:1px solid rgba(88,101,242,.45);cursor:pointer;color:inherit;font:inherit;font-size:1em}',
-        '.rrpc-prefs .rrpc-ico{flex:none;width:40px;height:40px;border-radius:50%;background:#5865F2;color:#fff;display:flex;align-items:center;justify-content:center}',
-        '.rrpc-prefs b{display:block}.rrpc-prefs span{opacity:.75;font-size:.9em}'
+        // !important : certains thèmes Jellyfin restylent tous les boutons (colonne, centré).
+        '.rrpc-prefs{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;',
+        'gap:14px;width:100%;box-sizing:border-box;padding:14px 16px!important;margin:0 0 16px!important;border-radius:12px!important;',
+        'background:rgba(88,101,242,.16)!important;border:1px solid rgba(88,101,242,.45)!important;cursor:pointer;color:inherit;',
+        'font:inherit;font-size:1em;text-align:left!important;min-height:0!important;height:auto!important}',
+        '.rrpc-prefs .rrpc-ico{flex:none;width:40px;height:40px;margin:0!important;border-radius:50%;background:#5865F2;color:#fff;display:flex;align-items:center;justify-content:center}',
+        '.rrpc-prefs .rrpc-txt{display:block;text-align:left}',
+        '.rrpc-prefs b{display:block}.rrpc-prefs .rrpc-txt span{display:block;opacity:.75;font-size:.9em}'
     ].join('');
 
     function injectStyle() {
@@ -399,7 +403,7 @@
         var st = state.status, sub;
         if (!st.linked) sub = 'Non lié — affiche ce que tu regardes sur ton profil Discord';
         else sub = st.sharing === 'on' ? 'Partage actif (' + (st.discordName || 'Discord') + ')' : 'Partage en pause';
-        var html = '<div class="rrpc-ico">' + discordSvg(22) + '</div><div><b>Statut Discord</b><span>' + esc(sub) + '</span></div>';
+        var html = '<div class="rrpc-ico">' + discordSvg(22) + '</div><div class="rrpc-txt"><b>Statut Discord</b><span>' + esc(sub) + '</span></div>';
         if (existing && page.contains(existing)) {
             if (existing.innerHTML !== html) existing.innerHTML = html;
             return;
@@ -408,8 +412,6 @@
         var el = document.createElement('button');
         el.type = 'button';
         el.className = 'rrpc-prefs';
-        el.style.width = '100%';
-        el.style.textAlign = 'left';
         el.innerHTML = html;
         el.addEventListener('click', function (ev) { ev.stopPropagation(); openPanel(); });
         page.insertBefore(el, page.firstChild);
@@ -428,7 +430,7 @@
         showModal(st);
     }
 
-    function showModal(st) {
+    function showModal(st, previewOnly) {
         var bg = document.createElement('div');
         bg.className = 'rrpc-modal-bg';
         var main = '<button class="rrpc-btn" data-m="link">' + discordSvg(16) + '&nbsp; Lier mon compte Discord</button>';
@@ -444,6 +446,7 @@
             var b = ev.target.closest('[data-m]');
             if (!b) { if (ev.target === bg) closeModal(); return; }
             var m = b.getAttribute('data-m');
+            if (previewOnly) { closeModal(); return; } // aperçu : aucun effet
             if (m === 'link') { startAnyLink(); closeModal(); }
             else if (m === 'later') { api('POST', 'Dismiss?mode=later').catch(function () {}); closeModal(); }
             else if (m === 'never') { api('POST', 'Dismiss?mode=never').catch(function () {}); closeModal(); }
@@ -474,6 +477,13 @@
             return;
         }
         if (!user) return;
+        // Aperçu de la fenêtre de bienvenue (pour les admins / captures), sans rien enregistrer :
+        // ajouter « ?rrpc-preview=welcome » à la fin de l'URL.
+        if (/rrpc-preview=welcome/.test(location.href) && !modal && state.status && !state.previewShown) {
+            state.previewShown = true;
+            showModal({ eligible: true }, true);
+            return;
+        }
         var interval = state.open ? 5000 : 60000;
         if (Date.now() - lastFetch > interval) { lastFetch = Date.now(); refresh(); return; }
         if (route !== lastRoute) { lastRoute = route; render(); }

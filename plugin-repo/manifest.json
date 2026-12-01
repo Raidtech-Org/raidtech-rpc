@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "1.2.1.0",
+        "changelog": "Entrée du profil sur une ligne quel que soit le thème ; aperçu de la fenêtre de bienvenue (?rrpc-preview=welcome).",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/raidoudou/raidtech-rpc/main/plugin-repo/raidtech-rpc_1.2.1.0.zip",
+        "checksum": "9f6e405bcfb17c3476b966bc3f974c2d",
+        "timestamp": "2026-12-01T03:24:56Z"
+      },
+      {
         "version": "1.2.0.0",
         "changelog": "Aperçu : vraies icônes (logo Jellyfin / pause) bien centrées. Liaison : page de confirmation montrant le compte Discord.",
         "targetAbi": "12.4.0.0",
