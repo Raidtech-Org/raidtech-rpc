@@ -45,7 +45,9 @@
         '.rrpc-card small{display:block;color:#949ba4;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.02em;margin-bottom:8px}',
         '.rrpc-act{display:flex;gap:10px;align-items:center}',
         '.rrpc-poster{position:relative;flex:none;width:64px;height:64px;border-radius:8px;background:#2b2d31 center/cover no-repeat}',
-        '.rrpc-badge{position:absolute;right:-5px;bottom:-5px;width:22px;height:22px;border-radius:50%;background:#111214;display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff}',
+        // Petite icône identique à celle de la carte Discord (logo Jellyfin / pause), posée sur un
+        // disque de la couleur de fond comme le fait Discord.
+        '.rrpc-badge{position:absolute;right:-6px;bottom:-6px;width:26px;height:26px;box-sizing:border-box;padding:2px;border-radius:50%;background:#111214;object-fit:contain}',
         '.rrpc-act b{display:block;color:#f2f3f5;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.rrpc-act span{display:block;color:#b5bac1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.rrpc-btn{display:block;width:100%;box-sizing:border-box;margin:0 0 8px;padding:10px 12px;border-radius:8px;border:0;cursor:pointer;',
@@ -297,7 +299,7 @@
         var verb = n.type === 'listening' ? 'Écoute' : 'Regarde';
         return '<div class="rrpc-card"><small>' + verb + ' Raidtech</small><div class="rrpc-act">' +
             '<div class="rrpc-poster" style="background-image:url(\'' + esc(n.poster) + '\')">' +
-            '<span class="rrpc-badge">' + (n.paused ? '❚❚' : '▶') + '</span></div>' +
+            (n.smallImage ? '<img class="rrpc-badge" src="' + esc(n.smallImage) + '" alt="' + (n.paused ? 'En pause' : 'En lecture') + '">' : '') + '</div>' +
             '<div style="min-width:0"><b>' + esc(n.details) + '</b><span>' + esc(n.state) + '</span>' +
             '<span class="rrpc-muted">' + (n.paused ? 'En pause' : 'En lecture') + '</span></div></div></div>';
     }

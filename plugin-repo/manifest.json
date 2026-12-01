@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "1.2.0.0",
+        "changelog": "Aperçu : vraies icônes (logo Jellyfin / pause) bien centrées. Liaison : page de confirmation montrant le compte Discord.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/raidoudou/raidtech-rpc/main/plugin-repo/raidtech-rpc_1.2.0.0.zip",
+        "checksum": "8aab11b05edc4a5e9af73e4b99b19e91",
+        "timestamp": "2026-12-01T03:06:11Z"
+      },
+      {
         "version": "1.1.0.0",
         "changelog": "Liaison directe : un seul bouton lie Discord au compte Jellyfin (JellyfinSecurity) puis active le statut.",
         "targetAbi": "12.4.0.0",

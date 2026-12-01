@@ -550,7 +550,7 @@ struct Account {
 
 // Ce qui est actuellement affiché sur Discord (aperçu pour le widget Jellyfin).
 struct Shown {
-    std::string type, details, state, poster;
+    std::string type, details, state, poster, smallImage;
     bool paused = false;
 };
 
@@ -742,7 +742,8 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
     // Le paramètre v sert à contourner les caches (Cloudflare, proxy média Discord) :
     // l'incrémenter à chaque changement de dessin des icônes.
     static const std::string iconVersion = "5";
-    as.SetSmallImage(cfg.publicUrl + (np.paused ? "/icon/pause.png?v=" : "/icon/jellyfin.png?v=") + iconVersion);
+    const std::string smallImage = cfg.publicUrl + (np.paused ? "/icon/pause.png?v=" : "/icon/jellyfin.png?v=") + iconVersion;
+    as.SetSmallImage(smallImage);
     as.SetSmallText(np.paused ? "En pause" : "Raidtech Media Server");
     a.SetAssets(as);
 
@@ -754,7 +755,7 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
     a.SetTimestamps(ts);
 
     s.nowLabel = details + " — " + state + (np.paused ? " (pause)" : "");
-    s.shown = Shown{np.type == "Audio" ? "listening" : "watching", details, state, poster, np.paused};
+    s.shown = Shown{np.type == "Audio" ? "listening" : "watching", details, state, poster, smallImage, np.paused};
     std::string id = s.acc.id, label = s.nowLabel;
     s.client->UpdateRichPresence(std::move(a), [id, label](discordpp::ClientResult r) {
         std::string m = r.Successful() ? "présence OK: " + label : "présence ERREUR: " + r.Error();
@@ -1016,6 +1017,9 @@ struct OAuthState { int64_t exp = 0; std::string expectJf; bool popup = false; }
 static std::map<std::string, OAuthState> oauthStates;
 // Tickets de liaison émis pour le plugin Jellyfin : ticket -> {utilisateur Jellyfin, expiration}.
 static std::map<std::string, std::pair<std::string, int64_t>> linkTickets;
+// Liaisons en attente de confirmation par l'utilisateur (jetons gardés en mémoire seulement).
+struct PendingLink { Account acc; bool popup = false; int64_t exp = 0; };
+static std::map<std::string, PendingLink> pendingLinks;
 
 static bool adminAuthed(const httplib::Request& req)
 {
@@ -1227,6 +1231,46 @@ static void setupHttp(httplib::Server& srv)
         acc.access = t.access;
         acc.refresh = t.refresh;
         acc.expiresAt = nowSec() + t.expiresIn;
+
+        // Rien n'est enregistré avant que l'utilisateur confirme : avec prompt=none, Discord ne
+        // montre aucun écran, c'est cette page qui laisse le choix (et montre quel compte est lié).
+        std::string pid = randomHex(16);
+        {
+            std::lock_guard<std::mutex> l(stateMu);
+            int64_t now = nowSec();
+            for (auto it = pendingLinks.begin(); it != pendingLinks.end();) it = (it->second.exp < now) ? pendingLinks.erase(it) : std::next(it);
+            pendingLinks[pid] = PendingLink{acc, st.popup, now + 600};
+        }
+        std::string avatar = me.value("avatar", "");
+        std::string avatarUrl = avatar.empty() ? "https://cdn.discordapp.com/embed/avatars/0.png"
+                                               : "https://cdn.discordapp.com/avatars/" + acc.id + "/" + avatar + ".png?size=128";
+        html(res, "Activer ton statut Discord ?",
+             "<div style='display:flex;align-items:center;gap:14px;margin:0 0 16px'>"
+             "<img src='" + htmlEscape(avatarUrl) + "' alt='' width=56 height=56 style='border-radius:50%'>"
+             "<div><b style='font-size:1.1em'>" + htmlEscape(acc.username) + "</b><br><span class=m>@" +
+               htmlEscape(me.value("username", "")) + "</span></div></div>"
+             "<p>Raidtech affichera sur le profil Discord de ce compte ce que tu regardes ou écoutes sur Raidtech Media Server "
+             "(titre, épisode, affiche, progression). Tu pourras le mettre en pause ou le délier à tout moment.</p>"
+             "<form method=post action='/link/confirm'><input type=hidden name=id value='" + pid + "'>"
+             "<button>Confirmer</button></form>"
+             "<form method=post action='/link/cancel'><input type=hidden name=id value='" + pid + "'>"
+             "<button class=sec>Annuler</button></form>"
+             "<p class=m>Ce n'est pas le bon compte ? Annule, change de compte sur discord.com, puis recommence.</p>");
+    });
+
+    srv.Post("/link/confirm", [html](const httplib::Request& req, httplib::Response& res) {
+        PendingLink p;
+        {
+            std::lock_guard<std::mutex> l(stateMu);
+            auto it = pendingLinks.find(req.get_param_value("id"));
+            if (it == pendingLinks.end() || it->second.exp < nowSec()) {
+                html(res, "Lien expiré", "<p>Cette demande a expiré. Recommence la liaison.</p>", 400);
+                return;
+            }
+            p = it->second;
+            pendingLinks.erase(it);
+        }
+        Account acc = p.acc;
         onMain([acc] {
             auto it = sessions.find(acc.id);
             Account a = acc;
@@ -1235,15 +1279,29 @@ static void setupHttp(httplib::Server& srv)
         });
         logf("compte lié: " + acc.username + " (" + acc.id + ") → Jellyfin " + acc.jellyfinUserId);
         res.set_header("Set-Cookie", sessionCookie(acc.id));
-        if (st.popup) { // liaison lancée depuis Jellyfin : on prévient la page Jellyfin et on ferme la fenêtre
+        if (p.popup) { // liaison lancée depuis Jellyfin : on prévient la page Jellyfin et on ferme la fenêtre
             html(res, "Statut Discord activé ✅",
                  "<p>C'est fait, <b>" + htmlEscape(acc.username) + "</b> ! Ce que tu regardes s'affichera sur ton profil Discord.</p>"
-                 "<p class=m>Tu peux fermer cette fenêtre.</p>"
+                 "<p class=m>Cette fenêtre va se fermer.</p>"
                  "<script>try{window.opener&&window.opener.postMessage('raidtech-rpc:linked'," +
-                   json(cfg.jellyfinPublicUrl).dump() + ")}catch(e){}setTimeout(function(){window.close()},1500)</script>");
+                   json(cfg.jellyfinPublicUrl).dump() + ")}catch(e){}setTimeout(function(){window.close()},2000)</script>");
             return;
         }
-        res.set_redirect("/");
+        res.set_redirect("/", 303);
+    });
+
+    srv.Post("/link/cancel", [html](const httplib::Request& req, httplib::Response& res) {
+        bool popup = false;
+        {
+            std::lock_guard<std::mutex> l(stateMu);
+            auto it = pendingLinks.find(req.get_param_value("id"));
+            if (it != pendingLinks.end()) { popup = it->second.popup; pendingLinks.erase(it); } // jetons oubliés
+        }
+        html(res, "Liaison annulée", "<p>Rien n'a été activé.</p>" +
+             std::string(popup ? "<p class=m>Tu peux fermer cette fenêtre.</p>"
+                                 "<script>try{window.opener&&window.opener.postMessage('raidtech-rpc:cancelled'," +
+                                   json(cfg.jellyfinPublicUrl).dump() + ")}catch(e){}setTimeout(function(){window.close()},1500)</script>"
+                               : "<p><a class=btn href='/'>Retour</a></p>"));
     });
 
     srv.Post("/me/toggle", [](const httplib::Request& req, httplib::Response& res) {
@@ -1327,7 +1385,8 @@ static void setupHttp(httplib::Server& srv)
                      {"now", nullptr}};
                 if (!s->shownSig.empty())
                     j["now"] = {{"type", s->shown.type}, {"details", s->shown.details}, {"state", s->shown.state},
-                                {"poster", s->shown.poster}, {"paused", s->shown.paused}};
+                                {"poster", s->shown.poster}, {"smallImage", s->shown.smallImage},
+                                {"paused", s->shown.paused}};
                 break;
             }
             return j;
