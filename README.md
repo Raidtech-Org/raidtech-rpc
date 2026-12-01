@@ -230,7 +230,7 @@ docker buildx build --build-context sdk=sdk/linux -t raidtech-rpc .
 
 ## 🧩 Jellyfin plugin
 
-![Plugin](https://img.shields.io/badge/plugin-1.2.0.0-AA5CC3?style=flat-square&logo=jellyfin&logoColor=white)
+![Plugin](https://img.shields.io/badge/plugin-1.2.1.0-AA5CC3?style=flat-square&logo=jellyfin&logoColor=white)
 ![Jellyfin](https://img.shields.io/badge/Jellyfin-12.4-00A4DC?style=flat-square)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 
