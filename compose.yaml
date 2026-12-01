@@ -1,6 +1,11 @@
 services:
   raidtech-rpc:
-    build: .
+    build:
+      # Code construit directement depuis GitHub : « Mettre à jour » dans Dockge suffit.
+      context: https://github.com/raidoudou/raidtech-rpc.git#main
+      # Le Discord Social SDK (non redistribuable) reste local, à côté de ce fichier.
+      additional_contexts:
+        sdk: ./sdk/linux
     image: raidtech-rpc:latest
     pull_policy: build
     container_name: raidtech-rpc

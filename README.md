@@ -44,17 +44,26 @@ Discord), mais adaptable.
 
 ## Déploiement (Docker Compose / Dockge)
 
+`compose.yaml` construit l'image **directement depuis GitHub** ; seul le SDK est fourni
+localement (contexte additionnel `sdk`). Le dossier du stack ne contient donc que :
+
+```
+compose.yaml
+.env                 (copié depuis .env.example puis complété)
+sdk/linux/...        (voir ci-dessus)
+```
+
 ```sh
-git clone https://github.com/<compte>/raidtech-rpc.git && cd raidtech-rpc
-# placer le SDK dans sdk/linux/ (voir ci-dessus)
-cp .env.example .env   # puis compléter
 docker compose up -d --build
 ```
 
 Adapter dans `compose.yaml` le chemin du dossier `TwoFactorAuth/users` de Jellyfin (monté en
 lecture seule ; seuls `UserId` et `SsoLinks` sont lus).
 
-Mise à jour : `git pull` puis redéployer.
+**Mise à jour** : *Mettre à jour* dans Dockge (ou `docker compose up -d --build`) récupère la
+dernière version de `main` et reconstruit l'image.
+
+Build local depuis un clone : `docker buildx build --build-context sdk=sdk/linux -t raidtech-rpc .`
 
 ## Pages
 
