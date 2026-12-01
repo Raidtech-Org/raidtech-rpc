@@ -27,8 +27,8 @@
                         <div class="fieldDescription">Le même que la variable RPC_PLUGIN_SECRET du service (24 caractères minimum).</div>
                     </div>
                     <div class="inputContainer">
-                        <input id="LinkDiscordUrl" type="text" is="emby-input" label="Page pour lier Discord à son compte Jellyfin" />
-                        <div class="fieldDescription">Proposée aux utilisateurs qui n'ont pas encore lié Discord (plugin TwoFactorAuth). Laisser vide pour n'afficher qu'une explication.</div>
+                        <input id="OidcProviderId" type="text" is="emby-input" label="ID du fournisseur Discord dans JellyfinSecurity" />
+                        <div class="fieldDescription">Utilisé pour lier Discord directement depuis le bouton quand le compte Jellyfin n'est pas encore lié (par défaut : connect-with-discord).</div>
                     </div>
                     <div class="checkboxContainer">
                         <label class="emby-checkbox-label">
@@ -61,7 +61,7 @@
                     document.querySelector('#Enabled').checked = config.Enabled;
                     document.querySelector('#RpcUrl').value = config.RpcUrl || '';
                     document.querySelector('#RpcSecret').value = config.RpcSecret || '';
-                    document.querySelector('#LinkDiscordUrl').value = config.LinkDiscordUrl || '';
+                    document.querySelector('#OidcProviderId').value = config.OidcProviderId || 'connect-with-discord';
                     document.querySelector('#ShowButton').checked = config.ShowButton;
                     document.querySelector('#PromptUsers').checked = config.PromptUsers;
                     Dashboard.hideLoadingMsg();
@@ -75,7 +75,7 @@
                     config.Enabled = document.querySelector('#Enabled').checked;
                     config.RpcUrl = document.querySelector('#RpcUrl').value.trim();
                     config.RpcSecret = document.querySelector('#RpcSecret').value.trim();
-                    config.LinkDiscordUrl = document.querySelector('#LinkDiscordUrl').value.trim();
+                    config.OidcProviderId = document.querySelector('#OidcProviderId').value.trim() || 'connect-with-discord';
                     config.ShowButton = document.querySelector('#ShowButton').checked;
                     config.PromptUsers = document.querySelector('#PromptUsers').checked;
                     ApiClient.updatePluginConfiguration(RaidtechRpcConfig.pluginUniqueId, config).then(function (result) {

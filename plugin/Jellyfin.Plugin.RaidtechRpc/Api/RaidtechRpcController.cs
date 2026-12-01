@@ -58,7 +58,7 @@ public class RaidtechRpcController : ControllerBase
         var node = JsonNode.Parse(ok.Content) as JsonObject ?? new JsonObject();
         node["showButton"] = config.ShowButton;
         node["promptUsers"] = config.PromptUsers;
-        node["linkDiscordUrl"] = config.LinkDiscordUrl;
+        node["oidcProviderId"] = config.OidcProviderId;
         return Content(node.ToJsonString(), MediaTypeNames.Application.Json);
     }
 

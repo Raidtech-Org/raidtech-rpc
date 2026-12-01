@@ -226,7 +226,10 @@ The **Raidtech RPC** plugin brings the feature into Jellyfin itself:
   the card preview, *Pause / Resume*, *Hide for 1 h*, *Until tomorrow* and *Unlink*;
 - 👤 a **Discord Status** entry at the top of the user's preferences page;
 - 👋 a **welcome prompt** for users who haven't linked yet (*Link now*, *Later*,
-  *Don't ask again*, remembered server-side across devices).
+  *Don't ask again*, remembered server-side across devices);
+- 🔗 **one-button linking**, even for password-only users: if Discord isn't linked to the Jellyfin
+  account yet, the button first runs JellyfinSecurity's own account-link flow
+  (`/TwoFactorAuth/Oidc/LinkBegin`), then chains straight into the presence link.
 
 The script is added to Jellyfin's `index.html` **in memory** as it's served, so no file is modified
 and it survives Jellyfin updates. The widget only talks to the plugin's own endpoints

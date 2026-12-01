@@ -143,25 +143,43 @@
     }
 
     // ------------------------------------------------------------------ liaison
+    //
+    // Deux étapes, enchaînées automatiquement :
+    //  1. (si besoin) lier Discord au compte Jellyfin via JellyfinSecurity (Authentik → Discord) ;
+    //  2. activer le statut : liaison OAuth du service raidtech-rpc (prompt=none, sans écran).
 
-    function startLink() {
-        // La fenêtre est ouverte tout de suite (sinon bloquée), puis dirigée vers Discord.
+    function openPopup(message) {
+        // Ouverte immédiatement (dans le clic) sinon le navigateur la bloque, puis redirigée.
         var w = window.open('', 'raidtech-rpc-link', 'width=520,height=780');
         if (w) {
             try {
-                w.document.write('<title>Discord</title><body style="background:#1e1f22;color:#dbdee1;font:16px system-ui;display:flex;align-items:center;justify-content:center;height:90vh">Connexion à Discord…</body>');
+                w.document.write('<title>Discord</title><body style="background:#1e1f22;color:#dbdee1;font:16px system-ui;display:flex;align-items:center;justify-content:center;height:90vh">' + message + '</body>');
             } catch (e) { /* ignore */ }
         }
+        return w;
+    }
+
+    function watchPopup(w) {
+        var t = setInterval(function () {
+            if (w.closed) { clearInterval(t); refresh(); }
+        }, 1000);
+    }
+
+    // Étape 2. fromClick = false quand elle est lancée automatiquement après l'étape 1 :
+    // une fenêtre ouverte sans clic peut être bloquée, on propose alors un bouton.
+    function startLink(fromClick) {
+        var w = openPopup('Activation du statut Discord…');
+        if (!w && fromClick === false) {
+            state.pendingStep2 = true;
+            state.open = true;
+            renderPanel();
+            return;
+        }
+        state.pendingStep2 = false;
         api('POST', 'Link').then(function (r) {
             if (!r.url) throw r;
-            if (w && !w.closed) {
-                w.location.href = r.url;
-                var t = setInterval(function () {
-                    if (w.closed) { clearInterval(t); refresh(); }
-                }, 1000);
-            } else {
-                location.href = r.url; // applis sans fenêtres secondaires
-            }
+            if (w && !w.closed) { w.location.href = r.url; watchPopup(w); }
+            else location.href = r.url; // applis sans fenêtres secondaires
         }).catch(function () {
             if (w && !w.closed) w.close();
             state.error = 'link_failed';
@@ -169,14 +187,47 @@
         });
     }
 
-    window.addEventListener('message', function (ev) {
-        if (ev.data === 'raidtech-rpc:linked') refresh();
-    });
-
-    function openLinkDiscord() {
-        var url = state.status && state.status.linkDiscordUrl;
-        if (url) window.open(url, '_blank', 'noopener');
+    // Étape 1 : liaison Discord ↔ Jellyfin par le plugin JellyfinSecurity (route LinkBegin).
+    function startJellyfinLink() {
+        var s = session();
+        var provider = (state.status && state.status.oidcProviderId) || 'connect-with-discord';
+        var w = openPopup('Connexion à Discord…');
+        fetch(baseUrl(s) + '/TwoFactorAuth/Oidc/LinkBegin/' + encodeURIComponent(provider), {
+            method: 'POST',
+            headers: { 'Authorization': 'MediaBrowser Token="' + s.token + '"', 'Accept': 'application/json' }
+        }).then(function (r) {
+            return r.json().then(function (j) { if (!r.ok || !j.authUrl) throw j; return j; });
+        }).then(function (j) {
+            state.linkingJellyfin = true;
+            if (w && !w.closed) w.location.href = j.authUrl;
+            else location.href = j.authUrl;
+        }).catch(function () {
+            if (w && !w.closed) w.close();
+            state.error = 'link_failed';
+            renderPanel();
+        });
     }
+
+    function startAnyLink() {
+        state.error = null;
+        if (state.status && state.status.eligible) startLink(true);
+        else startJellyfinLink();
+    }
+
+    window.addEventListener('message', function (ev) {
+        if (ev.data === 'raidtech-rpc:linked') { refresh(); return; }
+        // Résultat de JellyfinSecurity (même origine que Jellyfin) : on enchaîne sur l'étape 2.
+        if (ev.origin === location.origin && ev.data && ev.data.type === 'tfa-link-oidc' && state.linkingJellyfin) {
+            state.linkingJellyfin = false;
+            if (ev.data.success) {
+                setTimeout(function () { startLink(false); }, 900); // laisse la fenêtre précédente se fermer
+            } else {
+                state.error = 'link_failed';
+                state.open = true;
+                renderPanel();
+            }
+        }
+    });
 
     // ------------------------------------------------------------------ bouton
 
@@ -258,14 +309,14 @@
         }
         if (!st) return '<p class="rrpc-muted">Chargement…</p>';
 
-        if (!st.linked && !st.eligible) {
-            return '<p>Affiche sur ton profil Discord ce que tu regardes sur Raidtech, même quand Discord est fermé.</p>' +
-                '<p class="rrpc-muted">Pour l\'activer, lie d\'abord ton compte Discord à ton compte Jellyfin.</p>' +
-                (st.linkDiscordUrl ? '<button class="rrpc-btn" data-a="linkdiscord">Lier Discord à Jellyfin</button>' : '');
+        if (!st.linked && state.pendingStep2) {
+            return '<p><b>Discord est lié à ton compte Jellyfin ✅</b></p>' +
+                '<p>Dernière étape : active l\'affichage sur ton profil Discord.</p>' +
+                '<button class="rrpc-btn" data-a="step2">' + discordSvg(16) + '&nbsp; Activer mon statut Discord</button>';
         }
         if (!st.linked) {
             return '<p>Affiche sur ton profil Discord ce que tu regardes sur Raidtech, sans rien installer et même quand Discord est fermé.</p>' +
-                (state.error === 'link_failed' ? '<p style="color:#f23f43">La liaison n\'a pas pu démarrer, réessaie.</p>' : '') +
+                (state.error === 'link_failed' ? '<p style="color:#f23f43">La liaison n\'a pas abouti, réessaie.</p>' : '') +
                 '<button class="rrpc-btn" data-a="link">' + discordSvg(16) + '&nbsp; Lier mon compte Discord</button>' +
                 '<p class="rrpc-muted" style="margin:6px 0 0">Discord peut mentionner la liste d\'amis : cette autorisation fait partie de son SDK, Raidtech ne s\'en sert pas.</p>';
         }
@@ -309,8 +360,8 @@
         if (!b) return;
         switch (b.getAttribute('data-a')) {
             case 'close': closePanel(); break;
-            case 'link': state.error = null; startLink(); break;
-            case 'linkdiscord': openLinkDiscord(); break;
+            case 'link': startAnyLink(); break;
+            case 'step2': startLink(true); break;
             case 'toggle': act('POST', 'Toggle'); break;
             case 'snooze60': act('POST', 'Snooze?minutes=60'); break;
             case 'snoozeTomorrow': act('POST', 'Snooze?minutes=' + minutesUntilTomorrow8()); break;
@@ -344,7 +395,7 @@
             document.querySelector('.page:not(.hide)');
         if (!page) return;
         var st = state.status, sub;
-        if (!st.linked) sub = st.eligible ? 'Non lié — affiche ce que tu regardes sur ton profil Discord' : 'Lie d\'abord Discord à ton compte Jellyfin';
+        if (!st.linked) sub = 'Non lié — affiche ce que tu regardes sur ton profil Discord';
         else sub = st.sharing === 'on' ? 'Partage actif (' + (st.discordName || 'Discord') + ')' : 'Partage en pause';
         var html = '<div class="rrpc-ico">' + discordSvg(22) + '</div><div><b>Statut Discord</b><span>' + esc(sub) + '</span></div>';
         if (existing && page.contains(existing)) {
@@ -378,12 +429,8 @@
     function showModal(st) {
         var bg = document.createElement('div');
         bg.className = 'rrpc-modal-bg';
-        var main = st.eligible
-            ? '<button class="rrpc-btn" data-m="link">' + discordSvg(16) + '&nbsp; Lier mon compte Discord</button>'
-            : (st.linkDiscordUrl ? '<button class="rrpc-btn" data-m="linkdiscord">Lier Discord à Jellyfin</button>' : '');
-        var text = st.eligible
-            ? 'Montre à tes amis ce que tu regardes sur Raidtech directement sur ton profil Discord. Rien à installer, et ça marche même quand Discord est fermé.'
-            : 'Montre à tes amis ce que tu regardes sur Raidtech sur ton profil Discord. Pour l\'activer, lie d\'abord ton compte Discord à ton compte Jellyfin.';
+        var main = '<button class="rrpc-btn" data-m="link">' + discordSvg(16) + '&nbsp; Lier mon compte Discord</button>';
+        var text = 'Montre à tes amis ce que tu regardes sur Raidtech directement sur ton profil Discord. Rien à installer, et ça marche même quand Discord est fermé.';
         bg.innerHTML = '<div class="rrpc-modal" role="dialog" aria-modal="true" aria-label="Statut Discord">' +
             '<div class="rrpc-hero">' + discordSvg(40) + '<h3>Affiche ton activité sur Discord</h3></div>' +
             '<div class="rrpc-body"><p>' + text + '</p>' + main +
@@ -395,8 +442,7 @@
             var b = ev.target.closest('[data-m]');
             if (!b) { if (ev.target === bg) closeModal(); return; }
             var m = b.getAttribute('data-m');
-            if (m === 'link') { startLink(); closeModal(); }
-            else if (m === 'linkdiscord') { openLinkDiscord(); closeModal(); }
+            if (m === 'link') { startAnyLink(); closeModal(); }
             else if (m === 'later') { api('POST', 'Dismiss?mode=later').catch(function () {}); closeModal(); }
             else if (m === 'never') { api('POST', 'Dismiss?mode=never').catch(function () {}); closeModal(); }
         });

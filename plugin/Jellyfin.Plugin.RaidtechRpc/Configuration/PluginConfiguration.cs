@@ -13,8 +13,11 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Secret partagé avec le service (variable RPC_PLUGIN_SECRET).</summary>
     public string RpcSecret { get; set; } = string.Empty;
 
-    /// <summary>Page où un utilisateur lie Discord à son compte Jellyfin (plugin TwoFactorAuth).</summary>
-    public string LinkDiscordUrl { get; set; } = string.Empty;
+    /// <summary>
+    /// ID du fournisseur OIDC Discord dans JellyfinSecurity (TwoFactorAuth). Sert à lier Discord à
+    /// un compte Jellyfin qui ne l'est pas encore, directement depuis le bouton.
+    /// </summary>
+    public string OidcProviderId { get; set; } = "connect-with-discord";
 
     /// <summary>Afficher le bouton flottant en bas à droite.</summary>
     public bool ShowButton { get; set; } = true;

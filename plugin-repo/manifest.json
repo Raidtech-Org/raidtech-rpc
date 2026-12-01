@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "1.1.0.0",
+        "changelog": "Liaison directe : un seul bouton lie Discord au compte Jellyfin (JellyfinSecurity) puis active le statut.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/raidoudou/raidtech-rpc/main/plugin-repo/raidtech-rpc_1.1.0.0.zip",
+        "checksum": "444e3bbeea80db1592983ac666123425",
+        "timestamp": "2026-12-01T02:51:48Z"
+      },
+      {
         "version": "1.0.0.0",
         "changelog": "Première version : bouton Discord, panneau (pause, pause temporaire, aperçu, déliaison), section du profil, fenêtre de bienvenue.",
         "targetAbi": "12.4.0.0",
