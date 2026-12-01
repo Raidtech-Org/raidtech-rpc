@@ -1,0 +1,8 @@
+# Discord Social SDK : non redistribuable, à télécharger depuis le Developer Portal
+sdk/
+
+# Secrets et artefacts locaux
+.env
+dist/
+*.zip
+*.tar.gz

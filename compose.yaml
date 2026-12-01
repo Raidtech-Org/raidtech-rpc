@@ -1,0 +1,17 @@
+services:
+  raidtech-rpc:
+    build: .
+    image: raidtech-rpc:latest
+    pull_policy: build
+    container_name: raidtech-rpc
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8787:8787"
+    volumes:
+      - rpc-data:/data
+      # Liens SSO du plugin Jellyfin TwoFactorAuth (lecture seule : seuls UserId et SsoLinks sont lus)
+      - /mnt/.ix-apps/app_mounts/jellyfin/config/plugins/configurations/TwoFactorAuth/users:/twofactor:ro
+
+volumes:
+  rpc-data:
