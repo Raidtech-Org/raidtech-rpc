@@ -592,6 +592,10 @@ struct Session {
     std::string nowLabel;   // pour la page d'admin
     Shown shown;
     bool refreshing = false;
+    // Discord compte la connexion du SDK comme une session en ligne : on ne se connecte que
+    // pendant une lecture, et on se déconnecte après un délai sans rien à afficher.
+    int64_t idleSinceMs = 0;      // début de l'inactivité alors que la connexion est ouverte
+    int64_t lastConnectMs = 0;    // dernière tentative de connexion (évite de marteler en cas d'échec)
 };
 
 // Préférences par utilisateur Jellyfin, indépendantes de la liaison (fenêtre de bienvenue).
@@ -797,13 +801,48 @@ static void showPresence(Session& s, const NowPlaying& np, int64_t startMs)
 }
 
 // Applique l'état Jellyfin d'un utilisateur à sa session Discord.
+// Délai avant de fermer la connexion Discord quand plus rien n'est lu (enchaînement d'épisodes,
+// changement de piste…), et intervalle minimal entre deux tentatives de connexion.
+static constexpr int64_t idleDisconnectMs = 30 * 1000;
+static constexpr int64_t connectRetryMs = 15 * 1000;
+
+static bool isDisconnected(Session& s)
+{
+    return s.client && s.client->GetStatus() == discordpp::Client::Status::Disconnected;
+}
+
+// Rien à afficher : on efface, puis on ferme la connexion après le délai de grâce pour que
+// l'utilisateur n'apparaisse plus « en ligne » sur Discord.
+static void goIdle(Session& s, const std::string& why)
+{
+    clearPresence(s, why);
+    if (!s.client || isDisconnected(s)) { s.idleSinceMs = 0; return; }
+    const int64_t now = nowMs();
+    if (s.idleSinceMs == 0) { s.idleSinceMs = now; return; }
+    if (now - s.idleSinceMs < idleDisconnectMs) return;
+    s.idleSinceMs = 0;
+    s.client->Disconnect();
+    logf(s.acc.id + ": déconnexion Discord (" + why + ", rien à afficher)");
+}
+
 static void syncSession(Session& s)
 {
-    if (!isReady(s)) return;
-    if (!s.acc.presence) { clearPresence(s, "partage désactivé"); return; }
-    if (s.acc.snoozeUntil > nowSec()) { clearPresence(s, "pause temporaire"); return; }
+    if (!s.client) return;
+    if (!s.acc.presence) { goIdle(s, "partage désactivé"); return; }
+    if (s.acc.snoozeUntil > nowSec()) { goIdle(s, "pause temporaire"); return; }
     auto it = lastNowPlaying.find(s.acc.jellyfinUserId);
-    if (it == lastNowPlaying.end()) { clearPresence(s, "arrêt"); return; }
+    if (s.acc.jellyfinUserId.empty() || it == lastNowPlaying.end()) { goIdle(s, "arrêt"); return; }
+    s.idleSinceMs = 0;
+    if (!isReady(s)) {
+        // Lecture en cours mais pas connecté : on se connecte ; l'affichage suivra au statut Ready.
+        const int64_t now = nowMs();
+        if (isDisconnected(s) && now - s.lastConnectMs >= connectRetryMs) {
+            s.lastConnectMs = now;
+            logf(s.acc.id + ": connexion Discord (lecture en cours)");
+            s.client->Connect();
+        }
+        return;
+    }
     const NowPlaying& np = it->second;
     // Instant où le lecteur a envoyé sa position. Les lecteurs ne la rapportent que toutes les
     // ~10 s : partir de « maintenant » mettrait la barre en retard d'autant. Même horloge que
@@ -847,7 +886,8 @@ static void startSession(Account acc)
             auto it = sessions.find(id);
             if (it == sessions.end()) return;
             if (!r.Successful()) { logf(id + ": UpdateToken ERREUR " + r.Error()); return; }
-            if (it->second->client->GetStatus() == discordpp::Client::Status::Disconnected) it->second->client->Connect();
+            it->second->lastConnectMs = 0;
+            syncSession(*it->second); // se connecte seulement si une lecture est en cours
         });
         return;
     }
@@ -889,7 +929,7 @@ static void startSession(Account acc)
         auto it = sessions.find(id);
         if (it == sessions.end()) return;
         if (!r.Successful()) { logf(id + ": UpdateToken ERREUR " + r.Error()); return; }
-        it->second->client->Connect();
+        syncSession(*it->second); // pas de connexion permanente : seulement pendant une lecture
     });
 
     saveAccounts();
@@ -1142,7 +1182,8 @@ static void setupHttp(httplib::Server& srv)
             if (it == sessions.end()) return v;
             v.found = true;
             v.name = it->second->acc.username;
-            v.status = it->second->status;
+            v.status = it->second->status == "Disconnected" ? "en veille (connectée seulement pendant une lecture)"
+                                                            : it->second->status;
             v.presence = it->second->acc.presence;
             v.now = it->second->nowLabel;
             return v;
