@@ -18,26 +18,16 @@
 
 ## ✨ What it looks like
 
-```
-┌────────────────────────────────────────────────────────┐
-│  Watching Raidtech                                     │
-│  ┌──────────┐                                          │
-│  │          │  Dirk Gently's Holistic Detective Agency │
-│  │  poster  │  S02E07 · That Is Not Miami              │
-│  │          │  10:12 ━━━━━━━━━━━━━━──────────── 40:32   │
-│  └──────(◆)─┘                                          │
-│          └─ Jellyfin logo · "Raidtech Media Server"    │
-└────────────────────────────────────────────────────────┘
-                    ▼  user hits pause  ▼
-┌────────────────────────────────────────────────────────┐
-│  Watching Raidtech                                     │
-│  ┌──────────┐                                          │
-│  │          │  Dirk Gently's Holistic Detective Agency │
-│  │  poster  │  S02E07 · That Is Not Miami              │
-│  │          │  ⏱ 0:42  (time since pause)              │
-│  └──────(⏸)─┘                                          │
-└────────────────────────────────────────────────────────┘
-```
+<div align="center"> <img width="622" height="224" alt="exemple" src="https://github.com/user-attachments/assets/fe7af95e-6981-4739-a2a9-c113079713ed" /> </div>
+
+<div align="center">
+  
+``▼  user hits pause  ▼``
+
+</div>
+
+<div align="center"> <img width="622" height="224" alt="exemple-pause" src="https://github.com/user-attachments/assets/503d226e-f76e-4d30-bd5d-5c4b50916a5b" /> </div>
+
 
 Inspired by PreMiD's YouTube presence — except it runs **entirely on the server**.
 
